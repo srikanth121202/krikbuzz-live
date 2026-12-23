@@ -2,14 +2,21 @@ import express from "express";
 import { createServer } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import path from "path";
+import { Pool } from "pg";
 
-const balls: any[] = []; // later database-ku maathuvom
+try { process.loadEnvFile(); } catch {} // Render-la .env file irukkaadhu
+
+const db = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
+db.on("error", (e) => console.error(e.message));
+
+const TABLE = process.env.RENDER ? "balls" : "balls_dev"; // local test live data-va thodaadhu
+const KEEP = 2000; // free database niraiyaama irukka
+
 const batters = ["Rohit","Gill","Kohli","Surya","Pant","Hardik","Jadeja","Axar","Kuldeep","Bumrah","Siraj"];
 const bowlers = ["Starc","Cummins","Hazlewood","Zampa","Maxwell"];
 
-let seq = 0, matchNo = 1, innings = 1;
-let runs = 0, wickets = 0, legal = 0;
-let striker = 0, other = 1, next = 2;
+let balls: any[] = []; // database-oda memory copy
+let state = { seq: 0, matchNo: 1, innings: 1, runs: 0, wickets: 0, legal: 0, striker: 0, other: 1, next: 2 };
 
 const app = express();
 app.use(express.json());
@@ -17,39 +24,49 @@ app.use(express.static(path.join(__dirname, "../../client/dist")));
 const server = createServer(app);
 const wss = new WebSocketServer({ server, path: "/ws" });
 
-function bowl() {
+async function bowl() {
+  const s = { ...state }; // save aana apparam dhaan state maarum
   const outcomes = ["0","0","0","1","1","1","1","2","2","3","4","4","6","W","WD"];
   const o = outcomes[Math.floor(Math.random() * outcomes.length)];
   const wide = o === "WD", wicket = o === "W";
   const batRuns = wide || wicket ? 0 : Number(o);
-  const over = Math.floor(legal / 6), ballInOver = (legal % 6) + 1;
-  const batter = batters[striker];
+  const over = Math.floor(s.legal / 6), ballInOver = (s.legal % 6) + 1;
+  const batter = batters[s.striker];
   const bowler = bowlers[over % bowlers.length];
 
-  runs += batRuns + (wide ? 1 : 0);
-  if (!wide) legal++;
-  if (wicket) { wickets++; if (wickets < 10) striker = next++; }
-  if (batRuns % 2 === 1) [striker, other] = [other, striker];
-  if (!wide && legal % 6 === 0) [striker, other] = [other, striker];
+  s.seq++;
+  s.runs += batRuns + (wide ? 1 : 0);
+  if (!wide) s.legal++;
+  if (wicket) { s.wickets++; if (s.wickets < 10) s.striker = s.next++; }
+  if (batRuns % 2 === 1) [s.striker, s.other] = [s.other, s.striker];
+  if (!wide && s.legal % 6 === 0) [s.striker, s.other] = [s.other, s.striker];
 
   const ball = {
-    type: "ball", seq: ++seq, matchId: "demo", matchNo, innings,
+    type: "ball", seq: s.seq, matchId: "demo", matchNo: s.matchNo, innings: s.innings,
     over, ball: ballInOver, batter, bowler,
     batRuns, extras: wide ? 1 : 0, wicket,
-    score: { runs, wickets, overs: `${Math.floor(legal / 6)}.${legal % 6}`,
-             runRate: legal ? +(runs * 6 / legal).toFixed(2) : 0 },
+    score: { runs: s.runs, wickets: s.wickets, overs: `${Math.floor(s.legal / 6)}.${s.legal % 6}`,
+             runRate: s.legal ? +(s.runs * 6 / s.legal).toFixed(2) : 0 },
   };
-  balls.push(ball);
+
+  if (s.legal === 120 || s.wickets === 10) {
+    if (s.innings === 2) s.matchNo++;
+    s.innings = s.innings === 1 ? 2 : 1;
+    s.runs = s.wickets = s.legal = 0;
+    s.striker = 0; s.other = 1; s.next = 2;
+  }
+
+  await db.query(
+    `insert into ${TABLE} (seq, data, state) values ($1, $2, $3)
+     on conflict (seq) do update set data = excluded.data, state = excluded.state`,
+    [s.seq, ball, s]);
+  state = s;
+  balls = [...balls, ball].slice(-KEEP);
 
   const msg = JSON.stringify(ball);
   for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(msg);
 
-  if (legal === 120 || wickets === 10) {
-    if (innings === 2) matchNo++;
-    innings = innings === 1 ? 2 : 1;
-    runs = wickets = legal = 0;
-    striker = 0; other = 1; next = 2;
-  }
+  await db.query(`delete from ${TABLE} where seq <= $1`, [s.seq - KEEP]);
 }
 
 const after = (since: number) => balls.filter(b => b.seq > since);
@@ -61,10 +78,25 @@ app.get("/api/matches/:id/balls", (req, res) => {
 });
 
 wss.on("connection", (ws, req) => {
+  ws.on("error", () => {});
   const q = new URL(req.url!, "http://localhost").searchParams;
   if (q.get("matchId") !== "demo") return ws.close();
   for (const b of after(Number(q.get("since")) || 0)) ws.send(JSON.stringify(b));
 });
 
-setInterval(bowl, 2500);
-server.listen(Number(process.env.PORT) || 3000);
+async function loop() {
+  try { await bowl(); } catch (e) { console.error((e as Error).message); }
+  setTimeout(loop, 2000);
+}
+
+async function start() {
+  await db.query(`create table if not exists ${TABLE} (seq int primary key, data jsonb not null, state jsonb not null)`);
+  await db.query(`alter table ${TABLE} enable row level security`); // Supabase public API-la theriyaama irukka
+  const { rows } = await db.query(`select data, state from ${TABLE} order by seq`);
+  balls = rows.map((r) => r.data);
+  if (rows.length) state = rows[rows.length - 1].state;
+  server.listen(Number(process.env.PORT) || 3000);
+  loop();
+}
+
+start().catch((e) => { console.error(e.message); process.exit(1); });
