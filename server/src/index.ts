@@ -1,6 +1,7 @@
 import express from "express";
 import { createServer } from "http";
 import { WebSocketServer, WebSocket } from "ws";
+import path from "path";
 
 const balls: any[] = []; // later database-ku maathuvom
 const batters = ["Rohit","Gill","Kohli","Surya","Pant","Hardik","Jadeja","Axar","Kuldeep","Bumrah","Siraj"];
@@ -12,6 +13,7 @@ let striker = 0, other = 1, next = 2;
 
 const app = express();
 app.use(express.json());
+app.use(express.static(path.join(__dirname, "../../client/dist")));
 const server = createServer(app);
 const wss = new WebSocketServer({ server, path: "/ws" });
 
