@@ -3,6 +3,7 @@ import { createServer } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import path from "path";
 import { Pool } from "pg";
+import { initAuth, authRoutes, requireUser } from "./auth";
 
 try { process.loadEnvFile(); } catch {} // Render-la .env file irukkaadhu
 
@@ -69,12 +70,26 @@ async function bowl() {
   await db.query(`delete from ${TABLE} where seq <= $1`, [s.seq - KEEP]);
 }
 
+// ore nerathula oru ball mattum: loop-um simulate-um mothaadhu
+let queue: Promise<void> = Promise.resolve();
+const nextBall = () => (queue = queue.catch(() => {}).then(bowl));
+
 const after = (since: number) => balls.filter(b => b.seq > since);
 
 app.get("/api/health", (_req, res) => { res.json({ status: "ok" }); });
+authRoutes(app, db);
+
+app.get("/api/matches", (_req, res) => {
+  res.json({ matches: [{ id: "demo", name: "India vs Australia", status: "live", score: balls.at(-1)?.score ?? null }] });
+});
 app.get("/api/matches/:id/balls", (req, res) => {
   if (req.params.id !== "demo") { res.status(404).json({ error: "Not found" }); return; }
   res.json({ balls: after(Number(req.query.since) || 0) });
+});
+app.post("/api/matches/:id/simulate", requireUser(db, "admin"), async (req, res) => {
+  if (req.params.id !== "demo") { res.status(404).json({ error: "Not found" }); return; }
+  await nextBall();
+  res.json({ ok: true, seq: state.seq });
 });
 
 wss.on("connection", (ws, req) => {
@@ -85,13 +100,14 @@ wss.on("connection", (ws, req) => {
 });
 
 async function loop() {
-  try { await bowl(); } catch (e) { console.error((e as Error).message); }
+  try { await nextBall(); } catch (e) { console.error((e as Error).message); }
   setTimeout(loop, 2000);
 }
 
 async function start() {
   await db.query(`create table if not exists ${TABLE} (seq int primary key, data jsonb not null, state jsonb not null)`);
   await db.query(`alter table ${TABLE} enable row level security`); // Supabase public API-la theriyaama irukka
+  await initAuth(db);
   const { rows } = await db.query(`select data, state from ${TABLE} order by seq`);
   balls = rows.map((r) => r.data);
   if (rows.length) state = rows[rows.length - 1].state;

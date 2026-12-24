@@ -1,4 +1,63 @@
 import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+
+type Session = { token: string; user: { name: string; role: string } };
+
+function loadSession(): Session | null {
+  try { return JSON.parse(localStorage.getItem("session") || "null"); } catch { return null; }
+}
+
+function Account() {
+  const [session, setSession] = useState<Session | null>(loadSession);
+  const [signup, setSignup] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    setError("");
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/auth/${signup ? "signup" : "login"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: form.get("name"), email: form.get("email"), password: form.get("password") }),
+      });
+      const data = await res.json();
+      if (!res.ok) return setError(data.error);
+      localStorage.setItem("session", JSON.stringify(data));
+      setSession(data);
+    } catch {
+      setError("Could not reach the server. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (session) {
+    return (
+      <p>
+        Hi {session.user.name} ({session.user.role}){" "}
+        <button onClick={() => { localStorage.removeItem("session"); setSession(null); }}>Log out</button>
+      </p>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} style={{ display: "grid", gap: 8, marginBottom: 16 }}>
+      {signup && <label>Name <input name="name" required autoComplete="name" /></label>}
+      <label>Email <input name="email" type="email" required autoComplete="email" /></label>
+      <label>Password <input name="password" type="password" required minLength={6}
+        autoComplete={signup ? "new-password" : "current-password"} /></label>
+      {error && <p role="alert">{error}</p>}
+      <button disabled={busy}>{busy ? "Please wait..." : signup ? "Sign up" : "Log in"}</button>
+      <button type="button" onClick={() => { setSignup(!signup); setError(""); }}>
+        {signup ? "I already have an account" : "Create an account"}
+      </button>
+    </form>
+  );
+}
 
 export default function App() {
   const [balls, setBalls] = useState<any[]>([]);
@@ -34,6 +93,7 @@ export default function App() {
   return (
     <main style={{ maxWidth: 480, margin: "0 auto", padding: 16 }}>
       <h1>Krikbuzz Live</h1>
+      <Account />
       <p role="status">{online ? "🟢 Live" : "🔴 Reconnecting..."}</p>
 
       {!latest ? <p>Loading match...</p> : (
