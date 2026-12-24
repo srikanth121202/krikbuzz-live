@@ -5,6 +5,7 @@ import path from "path";
 import { Pool } from "pg";
 import { initAuth, authRoutes, requireUser } from "./auth";
 import { initPredictions, predictionRoutes, openOver, scoreOver, leaderboard } from "./predictions";
+import { initChat, chatRoutes } from "./chat";
 
 try { process.loadEnvFile(); } catch {} // Render-la .env file irukkaadhu
 
@@ -96,6 +97,7 @@ const after = (since: number) => balls.filter(b => b.seq > since);
 app.get("/api/health", (_req, res) => { res.json({ status: "ok" }); });
 authRoutes(app, db);
 predictionRoutes(app, db, () => openOver(state, balls.at(-1)));
+chatRoutes(app, db, broadcast);
 
 app.get("/api/matches", (_req, res) => {
   res.json({ matches: [{ id: "demo", name: "India vs Australia", status: "live", score: balls.at(-1)?.score ?? null }] });
@@ -127,6 +129,7 @@ async function start() {
   await db.query(`alter table ${TABLE} enable row level security`); // Supabase public API-la theriyaama irukka
   await initAuth(db);
   await initPredictions(db);
+  await initChat(db);
   const { rows } = await db.query(`select data, state from ${TABLE} order by seq`);
   balls = rows.map((r) => r.data);
   if (rows.length) state = rows[rows.length - 1].state;
