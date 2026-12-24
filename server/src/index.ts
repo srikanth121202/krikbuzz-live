@@ -4,6 +4,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import path from "path";
 import { Pool } from "pg";
 import { initAuth, authRoutes, requireUser } from "./auth";
+import { initPredictions, predictionRoutes, openOver, scoreOver, leaderboard } from "./predictions";
 
 try { process.loadEnvFile(); } catch {} // Render-la .env file irukkaadhu
 
@@ -24,6 +25,11 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, "../../client/dist")));
 const server = createServer(app);
 const wss = new WebSocketServer({ server, path: "/ws" });
+
+function broadcast(data: object) {
+  const msg = JSON.stringify(data);
+  for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(msg);
+}
 
 async function bowl() {
   const s = { ...state }; // save aana apparam dhaan state maarum
@@ -50,12 +56,16 @@ async function bowl() {
              runRate: s.legal ? +(s.runs * 6 / s.legal).toFixed(2) : 0 },
   };
 
+  const overDone = (!wide && s.legal % 6 === 0) || s.wickets === 10;
+
   if (s.legal === 120 || s.wickets === 10) {
     if (s.innings === 2) s.matchNo++;
     s.innings = s.innings === 1 ? 2 : 1;
     s.runs = s.wickets = s.legal = 0;
     s.striker = 0; s.other = 1; s.next = 2;
   }
+
+  Object.assign(ball, { next: openOver(s, ball) }); // predictions-ku open-aa irukkura over
 
   await db.query(
     `insert into ${TABLE} (seq, data, state) values ($1, $2, $3)
@@ -64,8 +74,15 @@ async function bowl() {
   state = s;
   balls = [...balls, ball].slice(-KEEP);
 
-  const msg = JSON.stringify(ball);
-  for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(msg);
+  broadcast(ball);
+
+  if (overDone) {
+    const runs = balls
+      .filter((b) => b.matchNo === ball.matchNo && b.innings === ball.innings && b.over === ball.over)
+      .reduce((sum, b) => sum + b.batRuns + b.extras, 0);
+    await scoreOver(db, ball, runs);
+    broadcast({ type: "leaderboard", leaderboard: await leaderboard(db) });
+  }
 
   await db.query(`delete from ${TABLE} where seq <= $1`, [s.seq - KEEP]);
 }
@@ -78,6 +95,7 @@ const after = (since: number) => balls.filter(b => b.seq > since);
 
 app.get("/api/health", (_req, res) => { res.json({ status: "ok" }); });
 authRoutes(app, db);
+predictionRoutes(app, db, () => openOver(state, balls.at(-1)));
 
 app.get("/api/matches", (_req, res) => {
   res.json({ matches: [{ id: "demo", name: "India vs Australia", status: "live", score: balls.at(-1)?.score ?? null }] });
@@ -108,6 +126,7 @@ async function start() {
   await db.query(`create table if not exists ${TABLE} (seq int primary key, data jsonb not null, state jsonb not null)`);
   await db.query(`alter table ${TABLE} enable row level security`); // Supabase public API-la theriyaama irukka
   await initAuth(db);
+  await initPredictions(db);
   const { rows } = await db.query(`select data, state from ${TABLE} order by seq`);
   balls = rows.map((r) => r.data);
   if (rows.length) state = rows[rows.length - 1].state;

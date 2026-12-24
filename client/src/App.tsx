@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import Predict from "./Predict";
+import type { Row } from "./Predict";
 
 type Session = { token: string; user: { name: string; role: string } };
 
@@ -62,6 +64,7 @@ function Account() {
 export default function App() {
   const [balls, setBalls] = useState<any[]>([]);
   const [online, setOnline] = useState(false);
+  const [board, setBoard] = useState<Row[]>([]);
 
   useEffect(() => {
     let ws: WebSocket;
@@ -71,9 +74,14 @@ export default function App() {
     function connect() {
       const protocol = location.protocol === "https:" ? "wss" : "ws";
       ws = new WebSocket(`${protocol}://${location.host}/ws?matchId=demo&since=${lastSeq}`);
-      ws.onopen = () => setOnline(true);
+      ws.onopen = () => {
+        setOnline(true);
+        fetch("/api/matches/demo/leaderboard")
+          .then((r) => r.json()).then((d) => setBoard(d.leaderboard)).catch(() => {});
+      };
       ws.onmessage = (e) => {
         const ball = JSON.parse(e.data);
+        if (ball.type === "leaderboard") return setBoard(ball.leaderboard);
         if (ball.type !== "ball" || ball.seq <= lastSeq) return;
         lastSeq = ball.seq;
         setBalls((old) => [ball, ...old].slice(0, 30));
@@ -100,6 +108,7 @@ export default function App() {
         <>
           <h2>{latest.score.runs}/{latest.score.wickets} ({latest.score.overs})</h2>
           <p>Innings {latest.innings} · Run rate {latest.score.runRate}</p>
+          <Predict next={latest.next} board={board} />
           <ul style={{ listStyle: "none", padding: 0 }}>
             {balls.map((b) => (
               <li key={b.seq}>
