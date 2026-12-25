@@ -39,10 +39,10 @@ export default function Chat({ messages }: { messages: Message[] }) {
         <button disabled={busy}>{busy ? "Sending..." : "Send"}</button>
       </form>
       {error && <p role="alert">{error}</p>}
-      <ul role="log" style={{ listStyle: "none", padding: 0, maxHeight: 180, overflowY: "auto" }}>
+      <div role="log" className="chatlog"><ul>
         {messages.length === 0 && <li>No messages yet. Say hi!</li>}
         {[...messages].reverse().map((m) => <li key={m.id}><b>{m.name}:</b> {m.text}</li>)}
-      </ul>
+      </ul></div>
     </section>
   );
 }

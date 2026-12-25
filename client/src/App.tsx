@@ -50,7 +50,9 @@ function Account() {
   }
 
   return (
-    <form onSubmit={submit} style={{ display: "grid", gap: 8, marginBottom: 16 }}>
+    <details>
+      <summary>Log in or sign up</summary>
+    <form onSubmit={submit} className="stack">
       {signup && <label>Name <input name="name" required autoComplete="name" /></label>}
       <label>Email <input name="email" type="email" required autoComplete="email" /></label>
       <label>Password <input name="password" type="password" required minLength={6}
@@ -61,14 +63,18 @@ function Account() {
         {signup ? "I already have an account" : "Create an account"}
       </button>
     </form>
+    </details>
   );
 }
+
+const TABS = ["Feed", "Predict", "Chat", "Ask"];
 
 export default function App() {
   const [balls, setBalls] = useState<any[]>([]);
   const [online, setOnline] = useState(false);
   const [board, setBoard] = useState<Row[]>([]);
   const [chat, setChat] = useState<Message[]>([]);
+  const [tab, setTab] = useState("Feed");
 
   useEffect(() => {
     let ws: WebSocket;
@@ -110,31 +116,61 @@ export default function App() {
   }, []);
 
   const latest = balls[0];
+  const thisOver = latest ? balls.filter((b) =>
+    b.matchNo === latest.matchNo && b.innings === latest.innings && b.over === latest.over).reverse() : [];
+  const wicket = balls.find((b) => b.wicket);
+  const label = (b: any) => (b.wicket ? "W" : b.extras ? "Wd" : String(b.batRuns));
+  const kind = (b: any) => (b.wicket ? "w" : b.batRuns === 6 ? "six" : b.batRuns === 4 ? "four" : "");
 
   return (
-    <main style={{ maxWidth: 480, margin: "0 auto", padding: 16 }}>
-      <h1>Krikbuzz Live</h1>
-      <Account />
-      <p role="status">{online ? "🟢 Live" : "🔴 Reconnecting..."}</p>
+    <>
+      <header className="board">
+        <div className="bar">
+          <h1>Krikbuzz Live</h1>
+          <span role="status">{online ? "● Live" : "○ Reconnecting…"}</span>
+        </div>
+        {latest ? (
+          <>
+            <p className="team">{latest.innings === 1 ? "India" : "Australia"} batting · Innings {latest.innings}</p>
+            <p className="score">{latest.score.runs}/{latest.score.wickets}{" "}
+              <small>({latest.score.overs} ov) · RR {latest.score.runRate}</small></p>
+            <ol className="over" aria-label="This over">
+              {thisOver.map((b) => <li key={b.seq} className={kind(b)}>{label(b)}</li>)}
+            </ol>
+          </>
+        ) : (
+          <p className="team">{online ? "Loading match…" : "Can’t reach the match server. Retrying…"}</p>
+        )}
+      </header>
 
-      {!latest ? <p>Loading match...</p> : (
-        <>
-          <h2>{latest.score.runs}/{latest.score.wickets} ({latest.score.overs})</h2>
-          <p>{latest.innings === 1 ? "India" : "Australia"} batting · Run rate {latest.score.runRate}</p>
-          <Predict next={latest.next} board={board} />
-          <Ask />
-          <Chat messages={chat} />
-          <ul style={{ listStyle: "none", padding: 0 }}>
-            {balls.map((b) => (
-              <li key={b.seq}>
-                {b.over}.{b.ball} {b.bowler} to {b.batter}:{" "}
-                <b>{b.wicket ? "WICKET" : b.extras ? "Wide" : `${b.batRuns} run(s)`}</b>
-                <div>{b.commentary} {b.ai && <small>· AI</small>}</div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </main>
+      <main>
+        <Account />
+        <nav aria-label="Match sections" className="tabs">
+          {TABS.map((t) => (
+            <button key={t} aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>{t}</button>
+          ))}
+        </nav>
+        <p className="sr-only" aria-live="polite">{wicket?.commentary}</p>
+
+        <section hidden={tab !== "Feed"} aria-label="Ball by ball">
+          {!latest ? <p>No balls yet.</p> : (
+            <ul className="feed">
+              {balls.map((b) => (
+                <li key={b.seq}>
+                  <span className={`chip ${kind(b)}`}>{label(b)}</span>
+                  <div>
+                    <strong>{b.over}.{b.ball}</strong> {b.bowler} to {b.batter}
+                    <p>{b.commentary} {b.ai && <small>· AI</small>}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <div hidden={tab !== "Predict"}><Predict next={latest?.next} board={board} /></div>
+        <div hidden={tab !== "Chat"}><Chat messages={chat} /></div>
+        <div hidden={tab !== "Ask"}><Ask /></div>
+      </main>
+    </>
   );
 }
