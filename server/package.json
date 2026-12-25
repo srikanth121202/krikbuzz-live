@@ -4,8 +4,10 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "tsx src/index.ts"
+    "test": "tsx --test test/unit.test.ts",
+    "start": "tsx src/index.ts",
+    "test:contract": "tsx --test test/contract.test.ts",
+    "test:load": "tsx test/load.ts"
   },
   "keywords": [],
   "author": "",

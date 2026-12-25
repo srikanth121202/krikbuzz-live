@@ -83,7 +83,7 @@ export default function App() {
 
     function connect() {
       const protocol = location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${protocol}://${location.host}/ws?matchId=demo&since=${lastSeq}`);
+      ws = new WebSocket(`${protocol}://${location.host}/ws?matchId=demo${lastSeq ? `&since=${lastSeq}` : ""}`);
       ws.onopen = () => {
         setOnline(true);
         fetch("/api/matches/demo/chat")

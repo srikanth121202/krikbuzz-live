@@ -136,7 +136,10 @@ wss.on("connection", (ws, req) => {
   ws.on("error", () => {});
   const q = new URL(req.url!, "http://localhost").searchParams;
   if (q.get("matchId") !== "demo") return ws.close();
-  for (const b of after(Number(q.get("since")) || 0)) ws.send(JSON.stringify(b));
+  // new fan: last 30 balls. Reconnecting fan (since): every missed ball, in order, before live ones
+  const since = q.get("since");
+  const replay = since === null ? balls.slice(-30) : after(Number(since) || 0);
+  for (const b of replay) ws.send(JSON.stringify(b));
 });
 
 async function loop() {
