@@ -6,6 +6,7 @@ import { Pool } from "pg";
 import { initAuth, authRoutes, requireUser } from "./auth";
 import { initPredictions, predictionRoutes, openOver, scoreOver, leaderboard } from "./predictions";
 import { initChat, chatRoutes } from "./chat";
+import { templateLine, queueCommentary, askRoute } from "./ai";
 
 try { process.loadEnvFile(); } catch {} // Render-la .env file irukkaadhu
 
@@ -15,8 +16,13 @@ db.on("error", (e) => console.error(e.message));
 const TABLE = process.env.RENDER ? "balls" : "balls_dev"; // local test live data-va thodaadhu
 const KEEP = 2000; // free database niraiyaama irukka
 
-const batters = ["Rohit","Gill","Kohli","Surya","Pant","Hardik","Jadeja","Axar","Kuldeep","Bumrah","Siraj"];
-const bowlers = ["Starc","Cummins","Hazlewood","Zampa","Maxwell"];
+// innings 1: India bats, innings 2: Australia bats
+const teams = [
+  { bat: ["Rohit","Gill","Kohli","Surya","Pant","Hardik","Jadeja","Axar","Kuldeep","Bumrah","Siraj"],
+    bowl: ["Bumrah","Siraj","Kuldeep","Axar","Hardik"] },
+  { bat: ["Head","Warner","Marsh","Smith","Maxwell","Stoinis","Carey","Cummins","Starc","Zampa","Hazlewood"],
+    bowl: ["Starc","Cummins","Hazlewood","Zampa","Maxwell"] },
+];
 
 let balls: any[] = []; // database-oda memory copy
 let state = { seq: 0, matchNo: 1, innings: 1, runs: 0, wickets: 0, legal: 0, striker: 0, other: 1, next: 2 };
@@ -32,6 +38,18 @@ function broadcast(data: object) {
   for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(msg);
 }
 
+// AI lines arrive later and replace the instant template line
+async function addCommentary(lines: { seq: number; text: string }[]) {
+  for (const line of lines) {
+    const b = balls.find((x) => x.seq === line.seq);
+    if (!b) continue;
+    b.commentary = line.text;
+    b.ai = true;
+    await db.query(`update ${TABLE} set data = $1 where seq = $2`, [b, b.seq]);
+  }
+  broadcast({ type: "commentary", lines });
+}
+
 async function bowl() {
   const s = { ...state }; // save aana apparam dhaan state maarum
   const outcomes = ["0","0","0","1","1","1","1","2","2","3","4","4","6","W","WD"];
@@ -39,8 +57,8 @@ async function bowl() {
   const wide = o === "WD", wicket = o === "W";
   const batRuns = wide || wicket ? 0 : Number(o);
   const over = Math.floor(s.legal / 6), ballInOver = (s.legal % 6) + 1;
-  const batter = batters[s.striker];
-  const bowler = bowlers[over % bowlers.length];
+  const batter = teams[s.innings - 1].bat[s.striker];
+  const bowler = teams[2 - s.innings].bowl[over % 5];
 
   s.seq++;
   s.runs += batRuns + (wide ? 1 : 0);
@@ -66,7 +84,7 @@ async function bowl() {
     s.striker = 0; s.other = 1; s.next = 2;
   }
 
-  Object.assign(ball, { next: openOver(s, ball) }); // predictions-ku open-aa irukkura over
+  Object.assign(ball, { next: openOver(s, ball), commentary: templateLine(ball) }); // predictions-ku open-aa irukkura over
 
   await db.query(
     `insert into ${TABLE} (seq, data, state) values ($1, $2, $3)
@@ -76,6 +94,7 @@ async function bowl() {
   balls = [...balls, ball].slice(-KEEP);
 
   broadcast(ball);
+  queueCommentary(ball, wss.clients.size > 0, addCommentary); // no await: feed never waits
 
   if (overDone) {
     const runs = balls
@@ -98,6 +117,7 @@ app.get("/api/health", (_req, res) => { res.json({ status: "ok" }); });
 authRoutes(app, db);
 predictionRoutes(app, db, () => openOver(state, balls.at(-1)));
 chatRoutes(app, db, broadcast);
+askRoute(app, db, () => balls);
 
 app.get("/api/matches", (_req, res) => {
   res.json({ matches: [{ id: "demo", name: "India vs Australia", status: "live", score: balls.at(-1)?.score ?? null }] });

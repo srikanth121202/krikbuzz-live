@@ -1,6 +1,6 @@
-// one place for every AI call (commentary and "Ask the match" will use it too)
-export async function askGemini(system: string, prompt: string): Promise<string> {
-  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+// one place for every AI call: moderation, commentary and "Ask the match"
+export async function askGemini(system: string, prompt: string,
+  model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"): Promise<string> {
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY ?? "" },
@@ -8,7 +8,7 @@ export async function askGemini(system: string, prompt: string): Promise<string>
       system_instruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: prompt }] }],
     }),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(8000),
   });
   if (!res.ok) throw new Error(`Gemini ${res.status}`);
   const data: any = await res.json();

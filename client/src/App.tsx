@@ -4,6 +4,7 @@ import Predict from "./Predict";
 import type { Row } from "./Predict";
 import Chat from "./Chat";
 import type { Message } from "./Chat";
+import Ask from "./Ask";
 
 type Session = { token: string; user: { name: string; role: string } };
 
@@ -88,6 +89,12 @@ export default function App() {
         const ball = JSON.parse(e.data);
         if (ball.type === "leaderboard") return setBoard(ball.leaderboard);
         if (ball.type === "chat") return setChat((old) => [...old.filter((m) => m.id !== ball.id), ball].slice(-30));
+        if (ball.type === "commentary") {
+          return setBalls((old) => old.map((b) => {
+            const line = ball.lines.find((l: any) => l.seq === b.seq);
+            return line ? { ...b, commentary: line.text, ai: true } : b;
+          }));
+        }
         if (ball.type !== "ball" || ball.seq <= lastSeq) return;
         lastSeq = ball.seq;
         setBalls((old) => [ball, ...old].slice(0, 30));
@@ -113,14 +120,16 @@ export default function App() {
       {!latest ? <p>Loading match...</p> : (
         <>
           <h2>{latest.score.runs}/{latest.score.wickets} ({latest.score.overs})</h2>
-          <p>Innings {latest.innings} · Run rate {latest.score.runRate}</p>
+          <p>{latest.innings === 1 ? "India" : "Australia"} batting · Run rate {latest.score.runRate}</p>
           <Predict next={latest.next} board={board} />
+          <Ask />
           <Chat messages={chat} />
           <ul style={{ listStyle: "none", padding: 0 }}>
             {balls.map((b) => (
               <li key={b.seq}>
                 {b.over}.{b.ball} {b.bowler} to {b.batter}:{" "}
                 <b>{b.wicket ? "WICKET" : b.extras ? "Wide" : `${b.batRuns} run(s)`}</b>
+                <div>{b.commentary} {b.ai && <small>· AI</small>}</div>
               </li>
             ))}
           </ul>
